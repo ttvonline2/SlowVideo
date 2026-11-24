@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><title>Frame Timer</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px}
+video{width:100%;max-height:65vh;background:#000;display:block}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+button{background:#333;color:#eee;border:1px solid #555;padding:6px 10px;border-radius:4px;cursor:pointer;font-size:14px}
+button:hover{background:#444} input,select{background:#222;color:#eee;border:1px solid #555;padding:5px;border-radius:4px}
+#time{font:bold 22px monospace;color:#6f6}
+table{border-collapse:collapse;margin-top:8px;font-family:monospace;font-size:16px}
+td,th{border:1px solid #444;padding:6px 12px;text-align:right}
+.hint{color:#999;font-size:13px}
+#seek{width:100%}
+#vw{position:relative;overflow:hidden;background:#000;cursor:zoom-in;user-select:none}
+#vw video{transform-origin:0 0;image-rendering:pixelated}
+#vw.drag{cursor:grabbing}
+#zl{position:absolute;top:6px;right:8px;background:#000a;padding:2px 6px;border-radius:3px;font:13px monospace}
+</style></head><body>
+<div class="row"><input type="file" id="file" accept="video/*"> <span id="info" class="hint"></span></div>
+<div id="vw"><video id="v" preload="auto"></video><span id="zl">1.0x</span></div>
+<input type="range" id="seek" min="0" max="1000" step="1" value="0">
+<div class="row">
+  <span id="time">0.000 ms</span>&nbsp; frame #<span id="fidx">0</span>
+</div>
+<div class="row">
+  <button data-f="-10">-10 frame</button><button data-f="-1">◀ -1 frame</button>
+  <button id="play">▶ Play/Pause</button>
+  <button data-f="1">+1 frame ▶</button><button data-f="10">+10 frame</button>
+  &nbsp;<button data-ms="-10">-10 ms</button><button data-ms="10">+10 ms</button>
+  &nbsp;<button data-ms="-1">-1 ms</button><button data-ms="1">+1 ms</button>
+</div>
+<div class="row">
+  Tốc độ: <select id="rate">
+    <option>0.05</option><option>0.1</option><option>0.25</option><option>0.5</option>
+    <option selected>1</option><option>1.5</option><option>2</option></select>
+  &nbsp; FPS: <input id="fps" type="number" step="0.001" style="width:90px">
+  <span id="fpsNote" class="hint">(tự đo khi phát; có thể nhập tay)</span>
+</div>
+<div class="row">
+  <button data-m="A">Đặt gốc A</button><button data-m="B">Đặt B</button>
+  <button data-m="C">Đặt C</button><button data-m="D">Đặt D</button>
+  <button id="clear">Xóa mốc</button>
+</div>
+<table><thead><tr><th>Mốc</th><th>Thời điểm (ms)</th><th>Frame #</th><th>− A (ms)</th><th>− A (frame)</th><th></th></tr></thead><tbody id="tb"></tbody></table>
+<p class="hint">Phím tắt: ←/→ ±1 frame · Shift+←/→ ±10 ms · Ctrl+←/→ ±1 ms · ↑/↓ ±10 frame · Space play/pause ·
+ phím A/B/C/D đặt mốc · Zoom: lăn chuột trên video (zoom quanh con trỏ), kéo để di chuyển, +/− zoom, 0 hoặc double-click để reset · [ / ] giảm/tăng tốc độ · click vào hàng mốc để nhảy tới.</p>
+<script>
+const v=document.getElementById('v'),$=id=>document.getElementById(id);
+let cur=0;            // mediaTime (s) của frame đang hiển thị — chính xác theo rVFC
+let fps=0, deltas=[], lastMT=null;
+const marks={};
+
+$('file').onchange=e=>{const f=e.target.files[0]; if(!f)return;
+  v.src=URL.createObjectURL(f); fps=0; deltas=[]; lastMT=null; $('fps').value='';
+  for(const k in marks)delete marks[k]; render(); $('info').textContent=f.name;};
+v.onloadedmetadata=()=>{$('info').textContent+=`  ·  ${v.videoWidth}x${v.videoHeight}  ·  ${(v.duration*1000).toFixed(1)} ms`;
+  v.currentTime=0;};
+
+// Bắt từng frame thực sự được hiển thị
+function onFrame(now,md){
+  cur=md.mediaTime;
+  if(!v.paused && lastMT!==null){const d=md.mediaTime-lastMT;
+    if(d>0.001 && d<0.5 && md.presentedFrames){deltas.push(d); if(deltas.length>120)deltas.shift();
+      if(deltas.length>=10 && !$('fps').dataset.manual){const s=[...deltas].sort((a,b)=>a-b);
+        fps=1/s[Math.floor(s.length*0.2)]; $('fps').value=fps.toFixed(3);}}}
+  lastMT=md.mediaTime; show();
+  v.requestVideoFrameCallback(onFrame);
+}
+if('requestVideoFrameCallback' in HTMLVideoElement.prototype) v.requestVideoFrameCallback(onFrame);
+else alert('Trình duyệt không hỗ trợ requestVideoFrameCallback — hãy dùng Chrome/Edge.');
+v.ontimeupdate=()=>{ if(v.paused) return; $('seek').value=v.currentTime/v.duration*1000; };
+
+$('fps').oninput=e=>{fps=parseFloat(e.target.value)||0; e.target.dataset.manual=fps?'1':'';show();render();};
+const frameDur=()=>fps?1/fps:1/30;
+const fIdx=t=>Math.round(t/frameDur());
+
+function show(){ $('time').textContent=(cur*1000).toFixed(3)+' ms'; $('fidx').textContent=fps?fIdx(cur):'?';
+  if(v.duration)$('seek').value=cur/v.duration*1000; }
+
+// Hàng đợi seek: nhấn nhanh không làm hủy seek liên tục, và bước tiếp tính từ đích chứ không từ frame cũ
+let tgt=null, pending=null;
+function seekTo(t){ v.pause(); t=Math.max(0,Math.min(v.duration||0,t)); lastMT=null; tgt=t;
+  if(v.seeking){ pending=t; return; } v.currentTime=t; }
+v.addEventListener('seeked',()=>{ if(pending!==null){ const p=pending; pending=null; v.currentTime=p; } else tgt=null; });
+v.addEventListener('play',()=>{ tgt=null; pending=null; });
+const base=()=>tgt!==null?tgt:cur;
+function stepFrames(n){ const fd=frameDur(); const i=Math.floor(base()/fd+0.25)+n; seekTo(Math.max(0,i)*fd+fd*0.5); } // giữa frame để tránh lệch biên
+function stepMs(ms){ seekTo(base()+ms/1000); }
+
+$('seek').oninput=e=>seekTo(e.target.value/1000*v.duration);
+document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>stepFrames(+b.dataset.f));
+document.querySelectorAll('[data-ms]').forEach(b=>b.onclick=()=>stepMs(+b.dataset.ms));
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>mark(b.dataset.m));
+$('play').onclick=()=>v.paused?v.play():v.pause();
+$('rate').onchange=e=>v.playbackRate=+e.target.value;
+$('clear').onclick=()=>{for(const k in marks)delete marks[k];render();};
+
+function mark(k){ marks[k]=cur; render(); }
+function render(){ const tb=$('tb'); tb.innerHTML='';
+  for(const k of ['A','B','C','D']){ if(marks[k]===undefined)continue; const t=marks[k];
+    const d=marks.A!==undefined&&k!=='A'?(t-marks.A)*1000:null;
+    const tr=document.createElement('tr'); tr.style.cursor='pointer';
+    tr.innerHTML=`<td>${k}</td><td>${(t*1000).toFixed(3)}</td><td>${fps?fIdx(t):'?'}</td>
+      <td style="color:#6f6">${d===null?'':d.toFixed(3)}</td><td>${d===null||!fps?'':fIdx(t)-fIdx(marks.A)}</td>
+      <td><button>×</button></td>`;
+    tr.onclick=()=>seekTo(t+0.0001);
+    tr.querySelector('button').onclick=e=>{e.stopPropagation();delete marks[k];render();};
+    tb.appendChild(tr);}}
+
+// ---- Zoom / pan ----
+const vw=$('vw'); let zs=1,tx=0,ty=0;
+function applyZoom(){ const W=v.clientWidth,H=v.clientHeight;
+  tx=Math.min(0,Math.max(W*(1-zs),tx)); ty=Math.min(0,Math.max(H*(1-zs),ty));
+  v.style.transform=`translate(${tx}px,${ty}px) scale(${zs})`;
+  $('zl').textContent=zs.toFixed(1)+'x'; vw.style.cursor=zs>1?'grab':'zoom-in'; }
+function zoomAt(px,py,f){ const ns=Math.min(32,Math.max(1,zs*f));
+  tx=px-(px-tx)*ns/zs; ty=py-(py-ty)*ns/zs; zs=ns; applyZoom(); }
+vw.addEventListener('wheel',e=>{e.preventDefault(); const r=vw.getBoundingClientRect();
+  zoomAt(e.clientX-r.left,e.clientY-r.top,e.deltaY<0?1.25:0.8);},{passive:false});
+let dragP=null;
+vw.addEventListener('pointerdown',e=>{ if(zs===1)return; dragP={x:e.clientX,y:e.clientY,tx,ty};
+  vw.setPointerCapture(e.pointerId); vw.classList.add('drag');});
+vw.addEventListener('pointermove',e=>{ if(!dragP)return;
+  tx=dragP.tx+e.clientX-dragP.x; ty=dragP.ty+e.clientY-dragP.y; applyZoom();});
+vw.addEventListener('pointerup',()=>{dragP=null; vw.classList.remove('drag');});
+vw.addEventListener('dblclick',()=>{zs=1;tx=ty=0;applyZoom();});
+window.addEventListener('resize',applyZoom);
+
+document.addEventListener('keydown',e=>{ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+  const k=e.key;
+  if(k==='+'||k==='='){zoomAt(v.clientWidth/2,v.clientHeight/2,1.25);return;}
+  if(k==='-'||k==='_'){zoomAt(v.clientWidth/2,v.clientHeight/2,0.8);return;}
+  if(k==='0'){zs=1;tx=ty=0;applyZoom();return;}
+  if(k==='ArrowRight'||k==='ArrowLeft'){e.preventDefault(); const s=k==='ArrowRight'?1:-1;
+    if(e.shiftKey)stepMs(10*s); else if(e.ctrlKey)stepMs(s); else stepFrames(s);}
+  else if(k==='ArrowUp'){e.preventDefault();stepFrames(10);} else if(k==='ArrowDown'){e.preventDefault();stepFrames(-10);}
+  else if(k===' '){e.preventDefault(); v.paused?v.play():v.pause();}
+  else if('abcdABCD'.includes(k)&&k.length===1) mark(k.toUpperCase());
+  else if(k==='['||k===']'){const s=$('rate'); s.selectedIndex=Math.max(0,Math.min(s.options.length-1,s.selectedIndex+(k===']'?1:-1))); s.onchange({target:s});}
+});
+</script></body></html>
